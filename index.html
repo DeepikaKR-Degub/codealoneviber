@@ -1,0 +1,852 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>ImpactLink – Smart Resource Allocation</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+
+<!-- Firebase SDK -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+  import {
+    getFirestore, collection, addDoc, onSnapshot,
+    query, orderBy, serverTimestamp, getDocs
+  } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+  // ── PASTE YOUR FIREBASE CONFIG HERE ──────────────────────────────────────
+  const firebaseConfig = {
+    
+    
+
+     apiKey: "AIzaSyC7-1XhoTrT5mm0ZRgtrN7rS9gSjaAvXws",
+     authDomain: "impactlink-12345.firebaseapp.com",
+     projectId: "impactlink-12345",
+     storageBucket: "impactlink-12345.appspot.com",
+     messagingSenderId: "987654321",
+     appId: "1:987654321:web:abc123def456"
+
+    };
+  
+  // ─────────────────────────────────────────────────────────────────────────
+
+  const app = initializeApp(firebaseConfig);
+  const db  = getFirestore(app);
+
+  window._db         = db;
+  window._collection = collection;
+  window._addDoc     = addDoc;
+  window._onSnapshot = onSnapshot;
+  window._query      = query;
+  window._orderBy    = orderBy;
+  window._serverTimestamp = serverTimestamp;
+  window._getDocs    = getDocs;
+
+  // seed default data if collections empty
+  async function seedIfEmpty(colName, items) {
+    const snap = await getDocs(collection(db, colName));
+    if (snap.empty) {
+      for (const item of items) await addDoc(collection(db, colName), { ...item, createdAt: serverTimestamp() });
+    }
+  }
+
+  const SEED_NEEDS = [
+    { type:'Food support',       loc:'Zone A – Sector 2',   urgency:'Critical', people:87,  icon:'🍱', iconBg:'#faeeda', desc:'Families without food for 3+ days after flooding' },
+    { type:'Medical assistance', loc:'Zone C – Block 5',    urgency:'Critical', people:34,  icon:'🏥', iconBg:'#e6f1fb', desc:'Shortage of medicines at primary health centre' },
+    { type:'Shelter',            loc:'Zone B – River Belt', urgency:'Critical', people:120, icon:'🏠', iconBg:'#eaf3de', desc:'40 families displaced after landslide' },
+    { type:'Education',          loc:'Zone A – Sector 4',   urgency:'High',     people:53,  icon:'📚', iconBg:'#eeedfe', desc:'School closed 2 weeks, no remote learning access' },
+    { type:'Sanitation',         loc:'Zone D – Area 7',     urgency:'High',     people:200, icon:'🚰', iconBg:'#e6f1fb', desc:'Water contamination reported in 3 residential blocks' },
+    { type:'Mental health',      loc:'Zone B – Camp 1',     urgency:'High',     people:45,  icon:'💙', iconBg:'#eeedfe', desc:'Trauma counselling needed for disaster survivors' },
+    { type:'Food support',       loc:'Zone C – Sector 1',   urgency:'Critical', people:62,  icon:'🍱', iconBg:'#faeeda', desc:'Elderly population unable to reach food distribution points' },
+    { type:'Legal aid',          loc:'Zone A – Sector 5',   urgency:'Medium',   people:18,  icon:'⚖️', iconBg:'#eaf3de', desc:'Documentation needed for disaster relief claim processing' },
+    { type:'Medical assistance', loc:'Zone D – Block 2',    urgency:'Medium',   people:27,  icon:'🏥', iconBg:'#e6f1fb', desc:'Follow-up care required for injured from previous week' },
+  ];
+
+  const SEED_VOLS = [
+    { name:'Priya Sharma',  skills:'Medical, First aid',         zone:'Zone A, B', hours:15, status:'Available', initials:'PS', bg:'#e6f1fb', tc:'#185fa5' },
+    { name:'Rajan Mehta',   skills:'Logistics, Food distrib.',   zone:'Zone A',    hours:10, status:'Available', initials:'RM', bg:'#eaf3de', tc:'#3b6d11' },
+    { name:'Sunita Rao',    skills:'Teaching, Education',        zone:'Zone A, D', hours:8,  status:'Available', initials:'SR', bg:'#eeedfe', tc:'#534ab7' },
+    { name:'Amir Khan',     skills:'Construction, Repair',       zone:'Zone B',    hours:20, status:'Busy',      initials:'AK', bg:'#faeeda', tc:'#ba7517' },
+    { name:'Deepa Nair',    skills:'Counselling, Mental health', zone:'Zone B, C', hours:12, status:'Available', initials:'DN', bg:'#e1f5ee', tc:'#0f6e56' },
+    { name:'Vikram Singh',  skills:'Food distrib., Logistics',   zone:'Zone C',    hours:18, status:'Available', initials:'VS', bg:'#fcebeb', tc:'#a32d2d' },
+    { name:'Kavya Iyer',    skills:'Medical, Data',              zone:'Zone C, D', hours:6,  status:'Available', initials:'KI', bg:'#e6f1fb', tc:'#185fa5' },
+    { name:'Mohan Das',     skills:'Admin, Legal aid',           zone:'Zone A',    hours:9,  status:'Busy',      initials:'MD', bg:'#fbeaf0', tc:'#993556' },
+  ];
+
+  await seedIfEmpty('needs', SEED_NEEDS);
+  await seedIfEmpty('volunteers', SEED_VOLS);
+
+  // live listeners → update global arrays & re-render current view
+  onSnapshot(query(collection(db,'needs'), orderBy('createdAt','desc')), snap => {
+    window.needs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    refreshCurrentView();
+  });
+  onSnapshot(query(collection(db,'volunteers'), orderBy('createdAt','desc')), snap => {
+    window.volunteers = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    refreshCurrentView();
+  });
+</script>
+
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;font-family:system-ui,-apple-system,sans-serif;background:#f4f3ee;color:#1a1a1a}
+:root{
+  --sb:#0f2540;--sb-text:rgba(255,255,255,.55);--accent:#3dd68c;
+  --surface:#fff;--page:#f4f3ee;--border:rgba(0,0,0,.1);
+  --text:#1a1a1a;--muted:#6b6b6b;--r:12px;--rm:8px;
+}
+
+/* layout */
+.app{display:grid;grid-template-columns:220px 1fr;height:100vh;overflow:hidden}
+.sidebar{background:var(--sb);display:flex;flex-direction:column;overflow-y:auto}
+.main{display:flex;flex-direction:column;overflow:hidden}
+.content{flex:1;overflow-y:auto;padding:20px 24px}
+
+/* sidebar */
+.brand{padding:20px 18px 18px;border-bottom:.5px solid rgba(255,255,255,.08)}
+.brand-name{font-size:15px;font-weight:600;color:#fff;letter-spacing:-.3px}
+.brand-sub{font-size:11px;color:rgba(255,255,255,.35);margin-top:2px}
+.nav-section{padding:16px 18px 5px;font-size:10px;color:rgba(255,255,255,.28);letter-spacing:1px;text-transform:uppercase}
+.nav-item{display:flex;align-items:center;gap:9px;padding:9px 18px;font-size:13px;color:var(--sb-text);cursor:pointer;border-left:2px solid transparent;transition:all .15s;user-select:none}
+.nav-item:hover{color:rgba(255,255,255,.85);background:rgba(255,255,255,.04)}
+.nav-item.active{color:#fff;border-left-color:var(--accent);background:rgba(61,214,140,.08)}
+.nav-item svg{width:15px;height:15px;flex-shrink:0;opacity:.7}
+.nav-item.active svg{opacity:1}
+.sb-stats{margin-top:auto;padding:14px 18px;border-top:.5px solid rgba(255,255,255,.08)}
+.sb-row{display:flex;justify-content:space-between;margin-bottom:7px}
+.sb-row .l{font-size:11px;color:rgba(255,255,255,.38)}
+.sb-row .v{font-size:11px;font-weight:500;color:rgba(255,255,255,.8)}
+
+/* topbar */
+.topbar{display:flex;align-items:center;justify-content:space-between;padding:13px 24px;border-bottom:.5px solid var(--border);background:var(--surface);flex-shrink:0}
+.topbar-title{font-size:15px;font-weight:600;color:var(--text)}
+.topbar-actions{display:flex;gap:8px;align-items:center}
+
+/* buttons */
+.btn{padding:6px 14px;font-size:12px;border:.5px solid var(--border);border-radius:var(--rm);background:transparent;color:var(--text);cursor:pointer;transition:background .15s;font-family:inherit}
+.btn:hover{background:#f0efe9}
+.btn-primary{background:var(--sb);color:#fff;border-color:var(--sb)}
+.btn-primary:hover{background:#1a3a5c}
+.btn-sm{padding:4px 10px;font-size:11px}
+.btn-gemini{background:linear-gradient(135deg,#4285f4,#34a853);color:#fff;border:none;padding:6px 16px;font-size:12px;border-radius:var(--rm);cursor:pointer;font-family:inherit;font-weight:500;transition:opacity .15s}
+.btn-gemini:hover{opacity:.9}
+
+/* badges */
+.badge{padding:2px 8px;border-radius:20px;font-size:11px;font-weight:500;white-space:nowrap}
+.badge-red{background:#fcebeb;color:#a32d2d}
+.badge-amber{background:#faeeda;color:#ba7517}
+.badge-green{background:#eaf3de;color:#3b6d11}
+.badge-blue{background:#e6f1fb;color:#185fa5}
+.badge-purple{background:#eeedfe;color:#534ab7}
+.badge-google{background:linear-gradient(135deg,#e8f0fe,#e6f4ea);color:#1a73e8;border:.5px solid #c5d9f7}
+
+/* cards */
+.card{background:var(--surface);border:.5px solid var(--border);border-radius:var(--r);padding:16px}
+.card-title{font-size:13px;font-weight:600;color:var(--text);margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.section-label{font-size:12px;font-weight:500;color:var(--muted);margin-bottom:10px;text-transform:uppercase;letter-spacing:.5px}
+
+/* metrics */
+.metrics-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:18px}
+.metric-card{background:var(--surface);border:.5px solid var(--border);border-radius:var(--rm);padding:14px}
+.metric-label{font-size:11px;color:var(--muted);margin-bottom:5px}
+.metric-val{font-size:24px;font-weight:600;color:var(--text);line-height:1}
+.metric-sub{font-size:11px;color:var(--muted);margin-top:4px}
+.metric-sub.up{color:#3b6d11}
+.metric-sub.dn{color:#a32d2d}
+
+/* grid */
+.two-col{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:18px}
+.three-col{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:18px}
+
+/* need items */
+.needs-list{display:flex;flex-direction:column;gap:7px}
+.need-item{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:var(--rm);border:.5px solid var(--border);background:var(--surface);transition:border-color .15s}
+.need-item:hover{border-color:rgba(0,0,0,.25)}
+.need-icon{width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:15px;flex-shrink:0}
+.need-info{flex:1;min-width:0}
+.need-name{font-size:13px;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.need-loc{font-size:11px;color:var(--muted);margin-top:1px}
+.need-desc{font-size:11px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.need-right{display:flex;flex-direction:column;align-items:flex-end;gap:5px;flex-shrink:0}
+.urg-bar-wrap{width:60px;height:4px;background:#eee;border-radius:2px;overflow:hidden}
+.urg-bar{height:100%;border-radius:2px}
+
+/* vol items */
+.vol-list{display:flex;flex-direction:column;gap:7px}
+.vol-item{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:var(--rm);border:.5px solid var(--border);background:var(--surface);transition:all .15s}
+.vol-item:hover{border-color:rgba(0,0,0,.25)}
+.vol-av{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;flex-shrink:0}
+.vol-info{flex:1;min-width:0}
+.vol-name{font-size:13px;font-weight:500;color:var(--text)}
+.vol-meta{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.vol-right{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0}
+.sdot{width:7px;height:7px;border-radius:50%}
+.dg{background:#3b6d11}.da{background:#ba7517}
+
+/* tabs */
+.tab-bar{display:flex;gap:2px;margin-bottom:14px;background:#eae9e3;border-radius:var(--rm);padding:3px;width:fit-content}
+.tab{padding:5px 14px;font-size:12px;border-radius:6px;cursor:pointer;color:var(--muted);transition:all .15s;user-select:none}
+.tab.active{background:var(--surface);color:var(--text);font-weight:500}
+
+/* matching */
+.match-list{display:flex;flex-direction:column;gap:9px}
+.match-item{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center;padding:10px 12px;border-radius:var(--rm);border:.5px solid var(--border);background:var(--surface)}
+.match-side{}
+.match-side.right{text-align:right}
+.match-name{font-size:13px;font-weight:500;color:var(--text)}
+.match-sub{font-size:11px;color:var(--muted);margin-top:2px}
+.match-center{text-align:center}
+.match-reason{font-size:10px;color:var(--muted);margin-bottom:4px}
+.match-score{font-size:13px;font-weight:600}
+.sc-hi{color:#3b6d11}.sc-md{color:#ba7517}
+
+/* chart */
+.chart-wrap{position:relative;height:170px}
+
+/* reports */
+.report-item{display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:.5px solid var(--border);gap:12px}
+.report-item:last-child{border-bottom:none}
+
+/* gemini / ai */
+.gemini-panel{background:var(--surface);border:.5px solid var(--border);border-radius:var(--r);padding:18px;margin-bottom:16px}
+.gemini-header{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.gemini-logo{width:28px;height:28px}
+.gemini-title{font-size:14px;font-weight:600;color:var(--text)}
+.gemini-subtitle{font-size:11px;color:var(--muted)}
+.ai-input-row{display:flex;gap:8px;margin-bottom:12px}
+.ai-input-row input{flex:1;padding:8px 12px;font-size:13px;border:.5px solid var(--border);border-radius:var(--rm);background:var(--surface);color:var(--text);font-family:inherit;outline:none;transition:border-color .15s}
+.ai-input-row input:focus{border-color:rgba(0,0,0,.35)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chip{font-size:11px;padding:5px 12px;border:.5px solid var(--border);border-radius:20px;cursor:pointer;color:var(--muted);transition:all .15s;background:var(--surface);font-family:inherit}
+.chip:hover{border-color:#4285f4;color:#1a73e8}
+.ai-dots{display:flex;gap:5px;align-items:center;padding:8px 0}
+.ai-dot{width:7px;height:7px;border-radius:50%;background:#bbb;animation:pulse 1.2s infinite}
+.ai-dot:nth-child(2){animation-delay:.2s}
+.ai-dot:nth-child(3){animation-delay:.4s}
+@keyframes pulse{0%,100%{opacity:.3}50%{opacity:1}}
+.ai-response-box{font-size:13px;color:var(--text);line-height:1.8;min-height:60px}
+.ai-response-box p{margin-bottom:10px}
+.ai-response-box p:last-child{margin-bottom:0}
+.ai-source{display:inline-flex;align-items:center;gap:4px;font-size:10px;color:#1a73e8;margin-bottom:10px}
+.ai-source-dot{width:6px;height:6px;border-radius:50%;background:#34a853}
+
+/* firebase badge */
+.live-badge{display:inline-flex;align-items:center;gap:5px;font-size:10px;color:#f57c00;background:#fff3e0;padding:2px 8px;border-radius:20px;border:.5px solid #ffcc80}
+.live-dot{width:5px;height:5px;border-radius:50%;background:#f57c00;animation:blink 1.5s infinite}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.3}}
+
+/* overlay/modal */
+.overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:100;align-items:flex-end;justify-content:center}
+.overlay.open{display:flex}
+.modal{background:var(--surface);border-radius:var(--r) var(--r) 0 0;padding:22px;width:100%;max-width:560px;max-height:85vh;overflow-y:auto}
+.modal-title{font-size:15px;font-weight:600;color:var(--text);margin-bottom:16px;display:flex;align-items:center;justify-content:space-between}
+.close-btn{background:none;border:none;font-size:20px;cursor:pointer;color:var(--muted);line-height:1}
+.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+.form-group{display:flex;flex-direction:column;gap:4px}
+.form-group.full{grid-column:1/-1}
+.form-label{font-size:11px;color:var(--muted);font-weight:500}
+.form-group input,.form-group select,.form-group textarea{padding:7px 10px;font-size:13px;border:.5px solid var(--border);border-radius:var(--rm);background:var(--surface);color:var(--text);font-family:inherit;outline:none;transition:border-color .15s}
+.form-group input:focus,.form-group select:focus,.form-group textarea:focus{border-color:rgba(0,0,0,.35)}
+.form-group textarea{resize:vertical;min-height:72px}
+.modal-footer{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+
+/* toast */
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#0f2540;color:#fff;padding:10px 20px;border-radius:var(--rm);font-size:13px;z-index:999;animation:slideUp .2s ease;pointer-events:none;white-space:nowrap}
+@keyframes slideUp{from{opacity:0;transform:translateX(-50%) translateY(8px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
+
+/* loading */
+.loading-screen{position:fixed;inset:0;background:#0f2540;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:9999;transition:opacity .5s}
+.loading-screen.hide{opacity:0;pointer-events:none}
+.loading-brand{font-size:24px;font-weight:700;color:#fff;margin-bottom:8px}
+.loading-sub{font-size:13px;color:rgba(255,255,255,.5);margin-bottom:32px}
+.loading-bar{width:200px;height:3px;background:rgba(255,255,255,.15);border-radius:2px;overflow:hidden}
+.loading-bar-fill{height:100%;background:var(--accent);border-radius:2px;animation:loadFill 1.5s ease forwards}
+@keyframes loadFill{from{width:0}to{width:100%}}
+
+::-webkit-scrollbar{width:4px;height:4px}
+::-webkit-scrollbar-thumb{background:rgba(0,0,0,.15);border-radius:2px}
+</style>
+</head>
+<body>
+
+<!-- Loading screen -->
+<div class="loading-screen" id="loader">
+  <div class="loading-brand">ImpactLink</div>
+  <div class="loading-sub">Connecting to Firebase · Loading live data…</div>
+  <div class="loading-bar"><div class="loading-bar-fill"></div></div>
+</div>
+
+<div class="app" id="app" style="opacity:0;transition:opacity .4s">
+
+  <!-- SIDEBAR -->
+  <nav class="sidebar">
+    <div class="brand">
+      <div class="brand-name">ImpactLink</div>
+      <div class="brand-sub">Smart Resource Allocation</div>
+    </div>
+    <div class="nav-section">Overview</div>
+    <div class="nav-item active" onclick="showView('dashboard',this)">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1" y="1" width="6" height="6" rx="1"/><rect x="9" y="1" width="6" height="6" rx="1"/><rect x="1" y="9" width="6" height="6" rx="1"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>
+      Dashboard
+    </div>
+    <div class="nav-item" onclick="showView('needs',this)">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.5"/><line x1="8" y1="5" x2="8" y2="8.5"/><circle cx="8" cy="10.5" r=".6" fill="currentColor" stroke="none"/></svg>
+      Community Needs
+    </div>
+    <div class="nav-item" onclick="showView('volunteers',this)">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="6" cy="5" r="2.5"/><path d="M1 14c0-3 2.2-5 5-5s5 2 5 5"/><circle cx="12" cy="6" r="2"/><path d="M14 14c0-2-.8-3.5-2-4.2"/></svg>
+      Volunteers
+    </div>
+    <div class="nav-item" onclick="showView('matching',this)">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 8h4l2-5 2 10 2-6 2 1"/></svg>
+      Smart Matching
+    </div>
+    <div class="nav-item" onclick="showView('reports',this)">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="12" height="12" rx="1"/><line x1="5" y1="6" x2="11" y2="6"/><line x1="5" y1="9" x2="9" y2="9"/></svg>
+      Reports
+    </div>
+    <div class="nav-section" style="margin-top:8px">Google AI</div>
+    <div class="nav-item" onclick="showView('gemini',this)">
+      <!-- Gemini star icon -->
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 2 C8 2 9 5.5 11 7 C12.5 8 14 8 14 8 C14 8 12.5 8 11 9 C9 10.5 8 14 8 14 C8 14 7 10.5 5 9 C3.5 8 2 8 2 8 C2 8 3.5 8 5 7 C7 5.5 8 2 8 2Z"/></svg>
+      Gemini Assistant
+    </div>
+    <div class="sb-stats">
+      <div class="sb-row"><span class="l">Active volunteers</span><span class="v" id="sb-vol">–</span></div>
+      <div class="sb-row"><span class="l">Open needs</span><span class="v" id="sb-needs">–</span></div>
+      <div class="sb-row"><span class="l">Firebase</span><span class="v" style="color:#3dd68c">Live ●</span></div>
+    </div>
+  </nav>
+
+  <!-- MAIN -->
+  <div class="main">
+    <div class="topbar">
+      <div style="display:flex;align-items:center;gap:10px">
+        <div class="topbar-title" id="page-title">Overview Dashboard</div>
+        <span class="live-badge"><span class="live-dot"></span>Firestore live</span>
+      </div>
+      <div class="topbar-actions">
+        <button class="btn" onclick="openModal('need-modal')">+ Add Need</button>
+        <button class="btn btn-primary" onclick="openModal('vol-modal')">+ Add Volunteer</button>
+      </div>
+    </div>
+
+    <div class="content">
+
+      <!-- DASHBOARD -->
+      <div id="view-dashboard">
+        <div class="section-label">Key metrics · live from Firestore</div>
+        <div class="metrics-grid">
+          <div class="metric-card"><div class="metric-label">Critical needs</div><div class="metric-val" id="m-crit">–</div><div class="metric-sub dn">Highest priority</div></div>
+          <div class="metric-card"><div class="metric-label">Available volunteers</div><div class="metric-val" id="m-avail">–</div><div class="metric-sub up">Ready to deploy</div></div>
+          <div class="metric-card"><div class="metric-label">Tasks matched</div><div class="metric-val">42</div><div class="metric-sub up">87% match rate</div></div>
+          <div class="metric-card"><div class="metric-label">Communities served</div><div class="metric-val">12</div><div class="metric-sub">across 4 zones</div></div>
+        </div>
+        <div class="two-col">
+          <div class="card"><div class="card-title">Most urgent needs <span class="badge badge-red" id="dash-crit-badge">–</span></div><div class="needs-list" id="dash-needs"></div></div>
+          <div class="card"><div class="card-title">Available volunteers <span class="badge badge-green" id="dash-avail-badge">–</span></div><div class="vol-list" id="dash-vols"></div></div>
+        </div>
+        <div class="three-col">
+          <div class="card"><div class="card-title">Needs by category</div><div class="chart-wrap"><canvas id="catChart" role="img" aria-label="Needs by category bar chart">Category data</canvas></div></div>
+          <div class="card"><div class="card-title">Urgency distribution</div><div class="chart-wrap"><canvas id="urgChart" role="img" aria-label="Urgency donut chart">Urgency data</canvas></div></div>
+          <div class="card"><div class="card-title">Weekly activity</div><div class="chart-wrap"><canvas id="actChart" role="img" aria-label="Weekly activity line chart">Activity data</canvas></div></div>
+        </div>
+      </div>
+
+      <!-- NEEDS -->
+      <div id="view-needs" style="display:none">
+        <div class="tab-bar">
+          <div class="tab active" onclick="filterNeeds('all',this)">All</div>
+          <div class="tab" onclick="filterNeeds('Critical',this)">Critical</div>
+          <div class="tab" onclick="filterNeeds('High',this)">High</div>
+          <div class="tab" onclick="filterNeeds('Food',this)">Food</div>
+          <div class="tab" onclick="filterNeeds('Medical',this)">Medical</div>
+        </div>
+        <div class="needs-list" id="needs-full"></div>
+      </div>
+
+      <!-- VOLUNTEERS -->
+      <div id="view-volunteers" style="display:none">
+        <div class="tab-bar">
+          <div class="tab active" onclick="filterVols('all',this)">All</div>
+          <div class="tab" onclick="filterVols('Available',this)">Available</div>
+          <div class="tab" onclick="filterVols('Busy',this)">Busy</div>
+        </div>
+        <div class="vol-list" id="vols-full"></div>
+      </div>
+
+      <!-- MATCHING -->
+      <div id="view-matching" style="display:none">
+        <div class="card">
+          <div class="card-title">AI-powered match suggestions <button class="btn btn-primary btn-sm" onclick="renderMatches()">Re-run ↺</button></div>
+          <p style="font-size:12px;color:var(--muted);margin-bottom:14px">Scored by skill relevance · zone proximity · volunteer capacity · live Firestore data</p>
+          <div class="match-list" id="match-list"></div>
+        </div>
+      </div>
+
+      <!-- REPORTS -->
+      <div id="view-reports" style="display:none">
+        <div class="two-col">
+          <div class="card"><div class="card-title">Zone coverage</div><div class="chart-wrap"><canvas id="zoneChart" role="img" aria-label="Zone coverage">Zone data</canvas></div></div>
+          <div class="card"><div class="card-title">Monthly impact</div><div class="chart-wrap"><canvas id="impactChart" role="img" aria-label="Monthly impact">Impact data</canvas></div></div>
+        </div>
+        <div class="card"><div class="card-title">Field survey reports</div><div id="report-list"></div></div>
+      </div>
+
+      <!-- GEMINI ASSISTANT -->
+      <div id="view-gemini" style="display:none">
+        <div class="gemini-panel">
+          <div class="gemini-header">
+            <!-- Gemini logo SVG -->
+            <svg class="gemini-logo" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M14 2C14 2 16.5 9 20 12C23 14.5 26 14 26 14C26 14 23 13.5 20 16C16.5 19 14 26 14 26C14 26 11.5 19 8 16C5 13.5 2 14 2 14C2 14 5 14.5 8 12C11.5 9 14 2 14 2Z" fill="url(#gemGrad)"/>
+              <defs><linearGradient id="gemGrad" x1="2" y1="2" x2="26" y2="26" gradientUnits="userSpaceOnUse"><stop stop-color="#4285F4"/><stop offset=".33" stop-color="#9B72CB"/><stop offset=".66" stop-color="#D96570"/><stop offset="1" stop-color="#D96570"/></linearGradient></defs>
+            </svg>
+            <div>
+              <div class="gemini-title">Gemini AI Coordinator</div>
+              <div class="gemini-subtitle">Google Gemini 1.5 Flash · powered by live Firestore data</div>
+            </div>
+            <span class="badge badge-google" style="margin-left:auto">Google AI</span>
+          </div>
+          <div class="ai-input-row">
+            <input type="text" id="ai-input" placeholder="Ask Gemini about needs, volunteers, priorities, or strategy…" onkeydown="if(event.key==='Enter')askGemini()"/>
+            <button class="btn-gemini" onclick="askGemini()">Ask Gemini ✦</button>
+          </div>
+          <div class="chips">
+            <button class="chip" onclick="prefill('Which zones have the most unmet critical needs right now?')">Unmet critical needs</button>
+            <button class="chip" onclick="prefill('Match volunteers with medical skills to urgent health tasks')">Medical matching</button>
+            <button class="chip" onclick="prefill('Summarize this week\'s data and recommend resource reallocation')">Weekly summary</button>
+            <button class="chip" onclick="prefill('Which volunteers are underutilized and what tasks suit them?')">Underutilized volunteers</button>
+            <button class="chip" onclick="prefill('What is the most critical situation right now and who should respond?')">Most critical situation</button>
+          </div>
+        </div>
+        <div class="card" id="gemini-result" style="display:none">
+          <div class="card-title">
+            Gemini response
+            <span class="ai-source"><span class="ai-source-dot"></span>Google Gemini 1.5 Flash</span>
+          </div>
+          <div class="ai-response-box" id="gemini-response"></div>
+        </div>
+      </div>
+
+    </div><!-- /content -->
+  </div><!-- /main -->
+</div><!-- /app -->
+
+<!-- ADD NEED MODAL -->
+<div class="overlay" id="need-modal" onclick="closeBg(event,'need-modal')">
+  <div class="modal">
+    <div class="modal-title">Log community need <button class="close-btn" onclick="closeModal('need-modal')">×</button></div>
+    <div class="form-grid">
+      <div class="form-group"><label class="form-label">Need type</label>
+        <select id="nf-type"><option>Food support</option><option>Medical assistance</option><option>Shelter</option><option>Education</option><option>Sanitation</option><option>Mental health</option><option>Legal aid</option></select></div>
+      <div class="form-group"><label class="form-label">Zone / Location</label><input type="text" id="nf-loc" placeholder="e.g. Zone A – Sector 3"/></div>
+      <div class="form-group"><label class="form-label">Urgency level</label>
+        <select id="nf-urgency"><option>Critical</option><option>High</option><option>Medium</option><option>Low</option></select></div>
+      <div class="form-group"><label class="form-label">People affected</label><input type="number" id="nf-people" placeholder="45" min="1"/></div>
+      <div class="form-group full"><label class="form-label">Description (from field report)</label>
+        <textarea id="nf-desc" placeholder="Brief description of the situation…"></textarea></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" onclick="closeModal('need-modal')">Cancel</button>
+      <button class="btn btn-primary" onclick="submitNeed()">Save to Firestore</button>
+    </div>
+  </div>
+</div>
+
+<!-- ADD VOLUNTEER MODAL -->
+<div class="overlay" id="vol-modal" onclick="closeBg(event,'vol-modal')">
+  <div class="modal">
+    <div class="modal-title">Register volunteer <button class="close-btn" onclick="closeModal('vol-modal')">×</button></div>
+    <div class="form-grid">
+      <div class="form-group"><label class="form-label">Full name</label><input type="text" id="vf-name" placeholder="e.g. Priya Sharma"/></div>
+      <div class="form-group"><label class="form-label">Phone</label><input type="text" id="vf-phone" placeholder="+91 98765 43210"/></div>
+      <div class="form-group"><label class="form-label">Primary skill</label>
+        <select id="vf-skill"><option>Medical / First aid</option><option>Teaching / Education</option><option>Food distribution</option><option>Construction / Repair</option><option>Counselling</option><option>Logistics / Transport</option><option>Legal aid</option><option>Data / Admin</option></select></div>
+      <div class="form-group"><label class="form-label">Zones available</label><input type="text" id="vf-zone" placeholder="e.g. Zone A, Zone B"/></div>
+      <div class="form-group"><label class="form-label">Hours / week</label><input type="number" id="vf-hours" placeholder="10" min="1"/></div>
+      <div class="form-group"><label class="form-label">Status</label>
+        <select id="vf-status"><option>Available</option><option>Busy</option></select></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" onclick="closeModal('vol-modal')">Cancel</button>
+      <button class="btn btn-primary" onclick="submitVol()">Save to Firestore</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ════════════════════════════════════════
+   GLOBAL STATE
+════════════════════════════════════════ */
+window.needs      = [];
+window.volunteers = [];
+
+// ── PASTE YOUR GEMINI API KEY HERE ──────
+const GEMINI_API_KEY = "AIzaSyC7-1XhoTrT5mm0ZRgtrN7rS9gSjaAvXws";
+// ────────────────────────────────────────
+
+const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${GEMINI_API_KEY}`;
+
+let currentView   = 'dashboard';
+let chartsBuilt   = false;
+let reportChartsBuilt = false;
+
+/* ════════════════════════════════════════
+   HELPERS
+════════════════════════════════════════ */
+const urgColor = u => ({ Critical:'#e24b4a', High:'#ef9f27', Medium:'#378add', Low:'#639922' }[u] || '#888');
+const urgBadge = u => ({ Critical:'badge-red', High:'badge-amber', Medium:'badge-blue', Low:'badge-green' }[u] || 'badge-blue');
+const urgPct   = u => ({ Critical:100, High:75, Medium:45, Low:20 }[u] || 50);
+const bdg = (t,c) => `<span class="badge ${c}">${t}</span>`;
+
+const ICONS  = { 'Food support':'🍱','Medical assistance':'🏥','Shelter':'🏠','Education':'📚','Sanitation':'🚰','Mental health':'💙','Legal aid':'⚖️' };
+const ICONBG = { 'Food support':'#faeeda','Medical assistance':'#e6f1fb','Shelter':'#eaf3de','Education':'#eeedfe','Sanitation':'#e6f1fb','Mental health':'#eeedfe','Legal aid':'#eaf3de' };
+const VOL_COLORS = [['#e6f1fb','#185fa5'],['#eaf3de','#3b6d11'],['#eeedfe','#534ab7'],['#faeeda','#ba7517'],['#e1f5ee','#0f6e56'],['#fcebeb','#a32d2d']];
+
+function needHTML(n, showExtra) {
+  return `<div class="need-item">
+    <div class="need-icon" style="background:${n.iconBg||'#eee'}">${n.icon||'📌'}</div>
+    <div class="need-info">
+      <div class="need-name">${n.type}</div>
+      <div class="need-loc">${n.loc} · ${n.people} affected</div>
+      ${showExtra ? `<div class="need-desc">${n.desc}</div>` : ''}
+    </div>
+    <div class="need-right">
+      ${bdg(n.urgency, urgBadge(n.urgency))}
+      <div class="urg-bar-wrap"><div class="urg-bar" style="width:${urgPct(n.urgency)}%;background:${urgColor(n.urgency)}"></div></div>
+      ${showExtra ? `<button class="btn btn-sm" onclick="autoAssign('${n.id}')">Auto-assign ↗</button>` : ''}
+    </div>
+  </div>`;
+}
+
+function volHTML(v) {
+  const dot = v.status === 'Available' ? 'dg' : 'da';
+  const sb  = v.status === 'Available' ? 'badge-green' : 'badge-amber';
+  return `<div class="vol-item">
+    <div class="vol-av" style="background:${v.bg};color:${v.tc}">${v.initials}</div>
+    <div class="vol-info">
+      <div class="vol-name">${v.name}</div>
+      <div class="vol-meta">${v.skills} · ${v.zone}</div>
+    </div>
+    <div class="vol-right">
+      <div class="sdot ${dot}"></div>
+      ${bdg(v.hours + 'h/wk', sb)}
+    </div>
+  </div>`;
+}
+
+/* ════════════════════════════════════════
+   VIEW ROUTING
+════════════════════════════════════════ */
+const VIEWS  = ['dashboard','needs','volunteers','matching','reports','gemini'];
+const TITLES = { dashboard:'Overview Dashboard', needs:'Community Needs', volunteers:'Volunteers', matching:'Smart Matching', reports:'Field Reports', gemini:'Gemini AI Assistant' };
+
+function showView(id, navEl) {
+  currentView = id;
+  VIEWS.forEach(v => { const el = document.getElementById('view-'+v); if (el) el.style.display = v===id?'block':'none'; });
+  document.getElementById('page-title').textContent = TITLES[id] || '';
+  document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+  if (navEl) navEl.classList.add('active');
+
+  if (id==='dashboard')  { renderDashboard(); if (!chartsBuilt) { chartsBuilt=true; setTimeout(buildDashCharts,80); } }
+  if (id==='needs')      filterNeeds('all', null);
+  if (id==='volunteers') filterVols('all', null);
+  if (id==='matching')   renderMatches();
+  if (id==='reports')    { renderReports(); if (!reportChartsBuilt) { reportChartsBuilt=true; setTimeout(buildReportCharts,80); } }
+}
+
+function refreshCurrentView() {
+  if (currentView) showView(currentView, null);
+  hideLoader();
+}
+
+function hideLoader() {
+  const loader = document.getElementById('loader');
+  const app    = document.getElementById('app');
+  if (loader && !loader.classList.contains('hide')) {
+    setTimeout(() => { loader.classList.add('hide'); app.style.opacity = '1'; }, 800);
+  }
+}
+
+/* ════════════════════════════════════════
+   DASHBOARD
+════════════════════════════════════════ */
+function renderDashboard() {
+  const critical = needs.filter(n => n.urgency==='Critical');
+  const avail    = volunteers.filter(v => v.status==='Available');
+  document.getElementById('m-crit').textContent  = critical.length;
+  document.getElementById('m-avail').textContent = avail.length;
+  document.getElementById('sb-vol').textContent  = avail.length;
+  document.getElementById('sb-needs').textContent= needs.length;
+  document.getElementById('dash-crit-badge').textContent  = critical.length + ' critical';
+  document.getElementById('dash-avail-badge').textContent = avail.length + ' online';
+  document.getElementById('dash-needs').innerHTML = needs.slice(0,4).map(n=>needHTML(n,false)).join('');
+  document.getElementById('dash-vols').innerHTML  = volunteers.slice(0,5).map(v=>volHTML(v)).join('');
+}
+
+/* ════════════════════════════════════════
+   NEEDS
+════════════════════════════════════════ */
+function filterNeeds(f, tabEl) {
+  if (tabEl) { document.querySelectorAll('#view-needs .tab').forEach(t=>t.classList.remove('active')); tabEl.classList.add('active'); }
+  let list = needs;
+  if (['Critical','High','Medium','Low'].includes(f)) list = needs.filter(n=>n.urgency===f);
+  if (f==='Food')    list = needs.filter(n=>n.type.toLowerCase().includes('food'));
+  if (f==='Medical') list = needs.filter(n=>n.type.toLowerCase().includes('medical'));
+  document.getElementById('needs-full').innerHTML = list.length
+    ? list.map(n=>needHTML(n,true)).join('')
+    : '<p style="color:var(--muted);font-size:13px;padding:8px">No needs match this filter.</p>';
+}
+
+/* ════════════════════════════════════════
+   VOLUNTEERS
+════════════════════════════════════════ */
+function filterVols(f, tabEl) {
+  if (tabEl) { document.querySelectorAll('#view-volunteers .tab').forEach(t=>t.classList.remove('active')); tabEl.classList.add('active'); }
+  let list = volunteers;
+  if (f==='Available') list = volunteers.filter(v=>v.status==='Available');
+  if (f==='Busy')      list = volunteers.filter(v=>v.status==='Busy');
+  document.getElementById('vols-full').innerHTML = list.map(v=>volHTML(v)).join('');
+}
+
+/* ════════════════════════════════════════
+   SMART MATCHING
+════════════════════════════════════════ */
+const SKILL_MAP = {
+  'Medical assistance': ['Medical','First aid','medical'],
+  'Food support':       ['Food','Logistics','Food distrib.'],
+  'Shelter':            ['Construction','Repair','Logistics'],
+  'Education':          ['Teaching','Education'],
+  'Sanitation':         ['Medical','Logistics','Construction'],
+  'Mental health':      ['Counselling','Mental health'],
+  'Legal aid':          ['Legal aid','Admin'],
+};
+
+function computeMatches() {
+  const results = [];
+  const avail = volunteers.filter(v=>v.status==='Available');
+  needs.filter(n=>n.urgency==='Critical'||n.urgency==='High').forEach(n => {
+    const keys = SKILL_MAP[n.type] || [];
+    avail.forEach(v => {
+      const hits  = keys.filter(k=>v.skills.toLowerCase().includes(k.toLowerCase())).length;
+      const zoneM = v.zone.toLowerCase().includes(n.loc.split('–')[0].trim().toLowerCase()) ? 1 : 0;
+      const score = Math.min(99, 60 + hits*15 + zoneM*12 + Math.floor(v.hours/5));
+      if (score > 70) results.push({ vol:v, need:n, score, reason: (keys[0]||'General') + ' skills + ' + (zoneM?'zone match':'availability') });
+    });
+  });
+  results.sort((a,b)=>b.score-a.score);
+  const seen = new Set();
+  return results.filter(r=>{ const k=r.vol.id+'-'+r.need.id; if(seen.has(k))return false; seen.add(k); return true; }).slice(0,8);
+}
+
+function renderMatches() {
+  const ms = computeMatches();
+  document.getElementById('match-list').innerHTML = ms.length ? ms.map(m=>`
+    <div class="match-item">
+      <div class="match-side">
+        <div class="match-name">${m.vol.name}</div>
+        <div class="match-sub">${m.vol.skills.split(',')[0]} · ${m.vol.zone.split(',')[0]}</div>
+      </div>
+      <div class="match-center">
+        <div class="match-reason">${m.reason}</div>
+        <div class="match-score ${m.score>=88?'sc-hi':'sc-md'}">${m.score}% match</div>
+        <button class="btn btn-sm" style="margin-top:6px" onclick="confirmAssign('${m.vol.name}','${m.need.type}','${m.need.loc}')">Assign ↗</button>
+      </div>
+      <div class="match-side right">
+        <div class="match-name">${m.need.type}</div>
+        <div class="match-sub">${m.need.loc}</div>
+        ${bdg(m.need.urgency, urgBadge(m.need.urgency))}
+      </div>
+    </div>`).join('') : '<p style="color:var(--muted);font-size:13px">No strong matches found. Add more volunteers.</p>';
+}
+
+function autoAssign(nid) {
+  const n = needs.find(x=>x.id===nid);
+  const a = volunteers.filter(v=>v.status==='Available');
+  if (!n || !a.length) { showToast('No available volunteers'); return; }
+  showToast(`Auto-assigned: ${a[0].name} → ${n.type} (${n.loc})`);
+}
+
+function confirmAssign(vol, task, loc) {
+  showToast(`${vol} assigned to ${task} – ${loc}`);
+}
+
+/* ════════════════════════════════════════
+   REPORTS
+════════════════════════════════════════ */
+function renderReports() {
+  const surveys = [
+    { title:'Zone B flood assessment',          date:'Apr 14, 2026', r:38, top:'Shelter (critical)' },
+    { title:'Monthly food security survey',     date:'Apr 12, 2026', r:91, top:'Food support (high)' },
+    { title:'Zone C health camp report',        date:'Apr 10, 2026', r:54, top:'Medical (critical)' },
+    { title:'Education access – Zone A',        date:'Apr 8, 2026',  r:67, top:'Education (medium)' },
+  ];
+  document.getElementById('report-list').innerHTML = surveys.map(s=>`
+    <div class="report-item">
+      <div>
+        <div style="font-size:13px;font-weight:500;color:var(--text)">${s.title}</div>
+        <div style="font-size:11px;color:var(--muted)">${s.date} · ${s.r} respondents · Top issue: ${s.top}</div>
+      </div>
+      <button class="btn btn-sm">View report</button>
+    </div>`).join('');
+}
+
+/* ════════════════════════════════════════
+   CHARTS
+════════════════════════════════════════ */
+function buildDashCharts() {
+  new Chart(document.getElementById('catChart'), {
+    type:'bar',
+    data:{ labels:['Food','Medical','Shelter','Education','Sanitation','Other'],
+      datasets:[{ data:[8,5,6,4,3,2], backgroundColor:['#ef9f27','#e24b4a','#639922','#534ab7','#378add','#888780'], borderRadius:4 }]},
+    options:{ responsive:true, maintainAspectRatio:false, plugins:{legend:{display:false}},
+      scales:{ x:{grid:{display:false},ticks:{font:{size:11}}}, y:{beginAtZero:true,ticks:{font:{size:11}},grid:{color:'rgba(0,0,0,0.05)'}} } }
+  });
+  new Chart(document.getElementById('urgChart'), {
+    type:'doughnut',
+    data:{ labels:['Critical','High','Medium','Low'],
+      datasets:[{ data:[7,11,8,5], backgroundColor:['#e24b4a','#ef9f27','#378add','#639922'], borderWidth:0 }]},
+    options:{ responsive:true, maintainAspectRatio:false, cutout:'65%', plugins:{legend:{display:false}} }
+  });
+  new Chart(document.getElementById('actChart'), {
+    type:'line',
+    data:{ labels:['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],
+      datasets:[
+        { label:'Needs', data:[3,5,2,7,4,6,8], borderColor:'#e24b4a', backgroundColor:'rgba(226,75,74,.07)', fill:true, tension:.4, pointRadius:3, borderWidth:1.5 },
+        { label:'Matches', data:[2,3,2,6,3,5,7], borderColor:'#4285f4', backgroundColor:'rgba(66,133,244,.07)', fill:true, tension:.4, pointRadius:3, borderWidth:1.5, borderDash:[4,4] }
+      ]},
+    options:{ responsive:true, maintainAspectRatio:false, plugins:{legend:{display:false}},
+      scales:{ x:{grid:{display:false},ticks:{font:{size:10}}}, y:{beginAtZero:true,ticks:{font:{size:10}},grid:{color:'rgba(0,0,0,0.05)'}} } }
+  });
+}
+
+function buildReportCharts() {
+  new Chart(document.getElementById('zoneChart'), {
+    type:'bar',
+    data:{ labels:['Zone A','Zone B','Zone C','Zone D'],
+      datasets:[
+        { label:'Needs', data:[4,5,6,3], backgroundColor:'#e24b4a', borderRadius:4 },
+        { label:'Volunteers', data:[8,6,5,5], backgroundColor:'#34a853', borderRadius:4 }
+      ]},
+    options:{ responsive:true, maintainAspectRatio:false, plugins:{legend:{display:false}},
+      scales:{ x:{grid:{display:false}}, y:{beginAtZero:true,grid:{color:'rgba(0,0,0,0.05)'}} } }
+  });
+  new Chart(document.getElementById('impactChart'), {
+    type:'line',
+    data:{ labels:['Nov','Dec','Jan','Feb','Mar','Apr'],
+      datasets:[{ label:'People helped', data:[120,180,145,220,197,265], borderColor:'#3b6d11', backgroundColor:'rgba(59,109,17,.08)', fill:true, tension:.4, borderWidth:1.5, pointRadius:3 }]},
+    options:{ responsive:true, maintainAspectRatio:false, plugins:{legend:{display:false}},
+      scales:{ x:{grid:{display:false},ticks:{font:{size:10}}}, y:{beginAtZero:true,ticks:{font:{size:10}},grid:{color:'rgba(0,0,0,0.05)'}} } }
+  });
+}
+
+/* ════════════════════════════════════════
+   FIRESTORE WRITE
+════════════════════════════════════════ */
+async function submitNeed() {
+  const type    = document.getElementById('nf-type').value;
+  const loc     = document.getElementById('nf-loc').value.trim()   || 'Unknown zone';
+  const urgency = document.getElementById('nf-urgency').value;
+  const people  = parseInt(document.getElementById('nf-people').value) || 10;
+  const desc    = document.getElementById('nf-desc').value.trim()   || '';
+  try {
+    await window._addDoc(window._collection(window._db,'needs'), {
+      type, loc, urgency, people, desc,
+      icon: ICONS[type]||'📌', iconBg: ICONBG[type]||'#eee',
+      createdAt: window._serverTimestamp()
+    });
+    closeModal('need-modal');
+    showToast(`✓ Need saved to Firestore: ${type} in ${loc}`);
+    ['nf-loc','nf-people','nf-desc'].forEach(id=>document.getElementById(id).value='');
+  } catch(e) { showToast('Error saving to Firestore: ' + e.message); }
+}
+
+async function submitVol() {
+  const name   = document.getElementById('vf-name').value.trim()  || 'New Volunteer';
+  const skills = document.getElementById('vf-skill').value;
+  const zone   = document.getElementById('vf-zone').value.trim()  || 'Zone A';
+  const hours  = parseInt(document.getElementById('vf-hours').value) || 5;
+  const status = document.getElementById('vf-status').value;
+  const [bg, tc] = VOL_COLORS[volunteers.length % VOL_COLORS.length];
+  const initials = name.split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase();
+  try {
+    await window._addDoc(window._collection(window._db,'volunteers'), {
+      name, skills, zone, hours, status, initials, bg, tc,
+      createdAt: window._serverTimestamp()
+    });
+    closeModal('vol-modal');
+    showToast(`✓ ${name} saved to Firestore`);
+    ['vf-name','vf-phone','vf-zone','vf-hours'].forEach(id=>document.getElementById(id).value='');
+  } catch(e) { showToast('Error saving to Firestore: ' + e.message); }
+}
+
+/* ════════════════════════════════════════
+   GEMINI API
+════════════════════════════════════════ */
+function prefill(text) {
+  document.getElementById('ai-input').value = text;
+  document.getElementById('ai-input').focus();
+}
+
+async function askGemini() {
+  const q = document.getElementById('ai-input').value.trim();
+  if (!q) return;
+
+  const card = document.getElementById('gemini-result');
+  const box  = document.getElementById('gemini-response');
+  card.style.display = 'block';
+  box.innerHTML = '<div class="ai-dots"><div class="ai-dot"></div><div class="ai-dot"></div><div class="ai-dot"></div></div>';
+
+  const context = `You are Gemini, an AI coordinator assistant for ImpactLink — a smart volunteer and community needs coordination platform used by NGOs.
+
+Live data from Firebase Firestore:
+COMMUNITY NEEDS (${needs.length} total):
+${needs.map(n=>`- ${n.type} | ${n.loc} | Urgency: ${n.urgency} | ${n.people} people affected | "${n.desc}"`).join('\n')}
+
+VOLUNTEERS (${volunteers.length} total, ${volunteers.filter(v=>v.status==='Available').length} available):
+${volunteers.map(v=>`- ${v.name} | Skills: ${v.skills} | Zones: ${v.zone} | ${v.status} | ${v.hours}h/week`).join('\n')}
+
+Provide specific, actionable recommendations using this data. Be concise and practical. Format as 2-4 short paragraphs. No markdown headers.`;
+
+  try {
+    const res = await fetch(GEMINI_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: context + '\n\nUser question: ' + q }] }],
+        generationConfig: { temperature: 0.7, maxOutputTokens: 1024 }
+      })
+    });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error.message);
+    const text = data.candidates?.[0]?.content?.parts?.[0]?.text || 'No response from Gemini.';
+    box.innerHTML = text.split('\n\n').filter(Boolean).map(p=>`<p>${p.trim()}</p>`).join('');
+  } catch(e) {
+    box.innerHTML = `<p style="color:#a32d2d">Gemini API error: ${e.message}</p><p style="color:var(--muted);font-size:12px">Check that your GEMINI_API_KEY is correctly set in index.html.</p>`;
+  }
+}
+
+/* ════════════════════════════════════════
+   MODALS / TOAST
+════════════════════════════════════════ */
+function openModal(id)  { document.getElementById(id).classList.add('open'); }
+function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+function closeBg(e,id)  { if(e.target.id===id) closeModal(id); }
+
+function showToast(msg) {
+  const t = document.createElement('div');
+  t.className = 'toast'; t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(()=>t.remove(), 3500);
+}
+
+/* ════════════════════════════════════════
+   INIT — render with empty arrays first
+════════════════════════════════════════ */
+renderDashboard();
+setTimeout(buildDashCharts, 200);
+// Firebase listeners will call refreshCurrentView() once data loads
+</script>
+</body>
+</html>
